@@ -1,0 +1,374 @@
+---
+title: "KNN Classifier Analysis"
+author: "Andrejs Sorstkins"
+date: "2025-08-28"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = FALSE,
+  message = FALSE,
+  warning = FALSE,
+  fig.width = 7,
+  fig.height = 5
+)
+
+library(tidyverse)
+library(broom)
+library(readr)
+```
+
+
+## Abstract.
+
+We evaluated the performance of $k$-nearest neighbour (KNN) classifiers on three
+datasets (iris, wine and breast cancer) from scikit-learn.  We varied the
+training fraction (50 %, 70 % and 90 % of the data), the number of
+neighbours ($k \in \{1,3,5,7\}$), the distance metric (Euclidean or
+Manhattan) and implementation (custom versus scikit‑learn).  We
+measured accuracy, precision, recall, F1‑score, training time,
+prediction time and memory usage, and investigated how these depend on
+the algorithm’s parameters.  Our findings indicate that optimal
+hyperparameters are dataset‑dependent: Manhattan distance is superior
+for the wine data, while higher $k$ values benefit the breast cancer
+data.  Implementation choice has minimal impact on accuracy but minor
+overhead in computation.
+
+# Introduction
+
+The $k$-nearest neighbour (KNN) algorithm is a supervised learning method
+that can be used for both classification and regression.  It works by
+locating the $k$ training samples closest to a given query point and
+making a prediction based on those neighbours.  Because KNN does not
+learn an explicit model and instead stores the entire training set, it
+is considered a **non‑parametric** and **instance‑based** or “lazy”
+learning method In classification problems, it predicts the majority 
+class among the neighbours; Distance metrics play a critical role in determining which points are nearest.
+The **Euclidean** distance measures the straight‑line distance amoung
+points, whereas the **Manhattan** distance sums absolute coordinate differences Choosing the
+number of neighbours $k$ involves a trade‑off: larger values can
+suppress noise but may underfit, while smaller values may capture local
+patterns but are sensitive to outliers.  Cross‑validation and the
+“elbow method” are common strategies for selecting $k$.
+
+This report analyses the performance of KNN classifiers on three
+well‑known datasets—**iris**, **wine** and **breast cancer**—from
+scikit‑learn.  For each dataset, I vary the training fraction
+(50 %, 70 % and 90 % of the data), the number of neighbours ($k \in
+\{1,3,5,7\}$), the distance metric (Euclidean or Manhattan) and
+implementation (custom versus scikit‑learn). I evaluate accuracy,
+precision, recall, F1‑score, training time, prediction time and memory
+usage, and investigate how these depend on the algorithm’s parameters.
+
+
+ I was using NumPy library to simplify linear calculations and code was written in OOP style and splitted on 3 classes and files. **MyKNNClassifier.py** contains custom (my) KNN classifier logic. **SklearnKNN.py** contains scikit-learn implementation wrapped for consistency. **knn_experiment.py** contains ExperimentRunner class which contains simulation on 3 datasets (Iris, Breast Cancer, Wine). 
+
+### Algorithmic design (custom K-NN, MyKNNClassifier.py file)
+
+I implemented a **lazy** K-nearest neighbours (K-NN) classifier that “trains” by storing the feature matrix \(T \in \mathbb{R}^{n_{\text{train}} \times d}\) and label vector \(y \in \mathbb{R}^{n_{\text{train}}}\). For a query matrix \(X \in \mathbb{R}^{n_{\text{test}} \times d}\), pairwise distances to all training points are computed and the **k** closest indices per query are selected; prediction is by **majority vote**, with ties deterministically broken by the smallest label value.
+
+**Distance metrics.** Two metrics are supported:
+
+- **Euclidean (L2):** \( \lVert x - t \rVert_2 = \sqrt{\sum_j (x_j - t_j)^2} \). Implemented via the norm–dot-product identity  
+  \[
+  \lVert x - t \rVert_2^2 \;=\; \lVert x \rVert_2^2 + \lVert t \rVert_2^2 - 2\,x^\top t,
+  \]
+  folloId by a numerical guard \( \max(\cdot, 0) \) before the square root.
+
+- **Manhattan (L1):** \( \lVert x - t \rVert_1 = \sum_j \lvert x_j - t_j \rvert \). Implemented with NumPy broadcasting and reduction.
+
+**Neighbour selection.** For each query row, I obtain the \(k\) smallest distances via `np.argpartition` (linear-time selection) and then order these \(k\) candidates with `np.argsort` to recover the true nearest-neighbour order. If \(k > n_{\text{train}}\), \(k\) is **clamped** to \(n_{\text{train}}\).
+
+**Voting.** Arbitrary label types are mapped to contiguous small integers via `np.unique`. I count votes with `np.bincount(minlength=num_classes)` and take the index of the maximum count. Because `np.unique` returns labels in sorted order and `argmax` returns the first maximal index, ties are **broken by the smallest original label**.
+
+**Complexity.** Training cost is \(O(1)\) (data storage). Prediction is \(O(n_{\text{test}}\, n_{\text{train}}\, d)\) to compute distances plus \(O(n_{\text{test}}\, n_{\text{train}})\) amortised for top-\(k\) selection (via partition), which is standard for brute-force K-NN.
+
+**Robustness checks.** The classifier validates shapes and dtypes, enforces \(k \ge 1\), restricts the metric to \{euclidean, manhattan\}, raises if `predict` is called before `fit`, and supports method chaining (`fit` returns `self`).
+
+Two private methods was created to hide some complexity from the user: `_compute_pairwise_distances` (computes pairwise distances) and `_get_k_nearest_indices` find the indices of the k nearest training examples. The public methods are `fit` (stores training data) and `predict` (makes predictions on new data).
+
+### Pre-processing and data splitting (knn_experiment.py file)
+
+Features are **standardized** with `StandardScaler` fit **only on the training fold** and applied to both train and test, to put all dimensions on a comparable scale for distance computations. Data are split using `train_test_split` with **stratification** to preserve class balances. I use training fractions \(\{0.5, 0.7, 0.9\}\) for testing and training sets and fix a random seed (42) for **reproducibility**.
+
+
+### Hyperparameters and implementations 
+
+I evaluate:
+
+- \(k \in \{1, 3, 5, 7\}\)
+- **Distance metric** \(\in\) {euclidean, manhattan}
+- **Implementation** \(\in\) {custom, scikit-learn}
+
+The **custom** path uses the classifier described above. The **scikit-learn** path wraps `KNeighborsClassifier` with the same \(k\) and distance family (Manhattan vs Euclidean) to provide an **apples-to-apples baseline**.
+
+
+### Multi-dataset capability
+
+Experiments run identically across three canonical datasets from scikit-learn—**Iris**, **Wine**, and **Breast Cancer**—to assess behaviour under different dimensionalities and class structures. Each dataset is processed, split, scaled, trained, predicted, and logged under the same grid of settings, enabling **cross-dataset comparisons**.
+
+
+### Evaluation protocol and instrumentation
+
+For every (dataset, train-fraction, \(k\), metric, implementation) tuple I record:
+
+- **Accuracy**, **macro-precision**, **macro-recall**, and **macro-F1** (macro averaging treats classes uniformly; `zero_division = 0` prevents metric failures when a class is absent in predictions).
+- **Training time** (wall-clock `perf_counter` around `fit`) and **prediction time** (around `predict`).
+- **Memory footprint** estimate as the in-RAM size of stored training arrays (`features.nbytes + labels.nbytes`).
+
+Results are aggregated into a Pandas DataFrame and **per-dataset CSV** with one row per configuration and then archived into a single ZIP for convenience and downstream analysis/plotting. The report’s analysis sections (e.g., accuracy vs \(k\) and metric, timing by implementation) are based on these logged tables.
+
+
+# Data
+
+I begin by loading the CSV files produced by the Python experiments.
+Each file corresponds to one dataset.  I combine them into a single
+data frame and convert relevant variables to factors for analysis.
+
+```{r load_data}
+iris_results <- read.csv("iris_knn_results.csv")
+wine_results <- read.csv("wine_knn_results.csv")
+breast_results <- read.csv("breast_cancer_knn_results.csv")
+
+all_results <- bind_rows(iris_results, wine_results, breast_results)
+
+all_results <- all_results %>%
+  mutate(
+    dataset = factor(dataset),
+    metric = factor(metric),
+    implementation = factor(implementation),
+    k = as.integer(k)
+  )
+
+```
+
+The combined data set contains `r nrow(all_results)` rows, with
+`r nrow(iris_results)` rows from the iris experiments,
+`r nrow(wine_results)` from the wine experiments and
+`r nrow(breast_results)` from the breast cancer experiments.  Table 1
+summarises the key statistics for each dataset.
+
+```{r summary_stats}
+summary_stats <- all_results %>%
+  group_by(dataset) %>%
+  summarise(
+    mean_accuracy = mean(accuracy),
+    sd_accuracy   = sd(accuracy),
+    mean_train_time = mean(train_time_sec),
+    mean_pred_time  = mean(pred_time_sec),
+    mean_memory  = mean(memory_bytes)
+  )
+
+summary_stats
+```
+
+From Table 1 I observe that the **wine** dataset has the highest
+average accuracy at `r round(summary_stats$mean_accuracy[summary_stats$dataset == 'wine'], 3)`,
+folloId by **breast cancer** (`r round(summary_stats$mean_accuracy[summary_stats$dataset == 'breast_cancer'], 3)`) and **iris**
+(`r round(summary_stats$mean_accuracy[summary_stats$dataset == 'iris'], 3)`).  
+All datasets exhibit extremely short training and prediction
+times (on the order of milliseconds), reflecting the efficiency of KNN
+on these small UCI datasets.
+
+# Exploratory Analysis
+
+## Accuracy as a function of $k$ and metric
+
+I first examine how the number of neighbours and distance metric affect
+accuracy.  Figure 1 shows boxplots of accuracy by $k$ and metric for
+each dataset.
+
+```{r acc_boxplot, fig.cap='Figure 1: Accuracy distribution by number of neighbours and distance metric.', out.width='100%'}
+all_results %>%
+  ggplot(aes(x = factor(k), y = accuracy, fill = metric)) +
+  geom_boxplot(alpha = 0.7, colour = 'grey20') +
+  facet_wrap(~ dataset, scales = 'free_y') +
+  labs(
+    x = 'Number of Neighbours (k)',
+    y = 'Accuracy',
+    fill = 'Metric'
+  ) +
+  theme_minimal()
+```
+
+In the **breast cancer** dataset, accuracy tends to increase with
+$k$, suggesting that smoothing reduces sensitivity to noise. 
+Euclidean distance with $K=7$ show best accuracy.The **iris** dataset shows the 
+highest performance at $k=1$ by manhattan distancce with a slight decline
+for larger $k$.  The **wine** dataset exhibits little dependence on
+$k$, with $k=1$ and $k=5$ yielding similar accuracy but manhattan distance
+produce higher accuracy levels.
+
+## Accuracy by distance metric
+
+Figure 2 compares the distribution of accuracies for Euclidean and
+Manhattan distances.
+
+```{r metric_boxplot, fig.cap='Figure 2: Accuracy distribution by distance metric.', out.width='100%'}
+all_results %>%
+  ggplot(aes(x = metric, y = accuracy, fill = metric)) +
+  geom_boxplot(alpha = 0.7, colour = 'grey20') +
+  facet_wrap(~ dataset, scales = 'free_y') +
+  labs(
+    x = 'Distance Metric',
+    y = 'Accuracy'
+  ) +
+  theme_minimal()
+```
+
+The Manhattan distance outperforms Euclidean in the **wine** dataset,
+whereas the differences are negligible for **iris** and **breast
+cancer**. I formally test these observations using t‑tests below.
+
+## Training and prediction times
+
+Although our primary interest lies in predictive performance, I also
+evaluate computational cost.  Figure 3 displays training and
+prediction times by implementation.
+
+```{r time_plots, fig.cap='Figure 3: Training and prediction times by implementation.', out.width='100%'}
+times_long <- all_results %>%
+  pivot_longer(
+    cols = c(train_time_sec, pred_time_sec),
+    names_to = 'phase',
+    values_to = 'time_sec'
+  )
+
+times_long %>%
+  ggplot(aes(x = implementation, y = time_sec, fill = implementation)) +
+  geom_boxplot(alpha = 0.7, colour = 'grey20') +
+  facet_grid(phase ~ dataset, scales = 'free_y') +
+  labs(
+    x = 'Implementation',
+    y = 'Time (seconds)',
+    fill = 'Implementation'
+  ) +
+  theme_minimal()
+```
+
+Both training and prediction take only microseconds to milliseconds.
+scikit‑learn implementation produce slightly faster results in some cases 
+relative to the custom version, but the absolute differences are negligible.
+
+# Statistical Analysis
+
+## Effect of distance metric
+
+To assess whether the choice of distance metric influences accuracy, I
+perform independent two‑sample t‑tests for each dataset.  The
+two‑sample t‑test compares the means of two groups and requires
+assumptions of independence, approximate normality and equal variances
+
+
+```{r t_tests}
+t_test_results <- all_results %>%
+  group_by(dataset) %>%
+  group_modify(~ {
+    ttest <- t.test(accuracy ~ metric, data = .x)
+    tibble(
+      mean_euclidean  = mean(.x$accuracy[.x$metric == 'euclidean']),
+      mean_manhattan  = mean(.x$accuracy[.x$metric == 'manhattan']),
+      p_value         = ttest$p.value
+    )
+  })
+
+t_test_results
+```
+
+For the **wine** dataset, the p‑value (`r signif(t_test_results$p_value[t_test_results$dataset == 'wine'], 3)`) is
+below 0.05, indicating that the Manhattan distance yields significantly
+higher accuracy than Euclidean.  In the **iris**
+(`r signif(t_test_results$p_value[t_test_results$dataset == 'iris'], 3)`) and **breast cancer**
+(`r signif(t_test_results$p_value[t_test_results$dataset == 'breast_cancer'], 3)`) datasets, the
+p‑values exceed 0.05, suggesting no statistically significant difference
+in metrics.
+
+## Linear regression of accuracy
+
+I fit a linear regression model for each dataset to quantify how
+accuracy depends on the number of neighbours ($k$), training set size,
+distance metric and implementation.  Linear regression estimates the
+relationship between a dependent variable and one or more independent
+variables by fitting a straight line that minimises mean squared error 
+. It assumes homoscedastic, independent and normally distributed errors.
+
+```{r lm_accuracy}
+lm_results <- all_results %>%
+  group_by(dataset) %>%
+  group_modify(~ {
+    model <- lm(accuracy ~ k + train_size + metric + implementation, data = .x)
+    tidy(model)
+  })
+
+lm_results
+```
+
+The linear models reveal different patterns across datasets.  In the
+**wine** dataset, larger training sizes and the Manhattan metric have
+significantly positive coefficients, indicating that using more training
+data and the Manhattan distance improves accuracy.  In the **breast
+cancer** dataset, the coefficient for $k$ is significantly positive,
+showing that using more neighbours increases accuracy.  In the
+**iris** dataset, none of the predictors achieve statistical
+significance at the 0.05 level, reflecting the dataset’s small size and
+greater variance.
+
+## Factors influencing training time
+
+Finally, I model training time as a function of $k$, training size,
+distance metric and implementation.
+
+```{r lm_time}
+lm_time_results <- all_results %>%
+  group_by(dataset) %>%
+  group_modify(~ {
+    model <- lm(train_time_sec ~ k + train_size + metric + implementation, data = .x)
+    tidy(model)
+  })
+
+lm_time_results
+```
+
+Across all datasets, the implementation (scikit‑learn vs. custom) has
+the largest and most significant effect on training time, with the
+scikit‑learn implementation introducing a small boost in perfomance  The
+number of neighbours and training set size have negligible practical
+effects on training time at these scales.  Similar models for
+prediction time (not shown) yield the same conclusion.
+
+# Discussion
+
+The analyses demonstrate that KNN performance depends on both
+hyperparameters and dataset characteristics.  The **wine** dataset
+benefits from the Manhattan distance, while **breast cancer** gains
+accuracy from using larger values of $k$.  The **iris** dataset shows
+little sensitivity to either parameter, suggesting that its simple
+decision boundaries are already captured with $k=1$.  Implementation
+choices have minimal impact on accuracy but minor overhead in
+computation.  Because KNN is a lazy learner ,
+training times remain very low, and even the largest experiments
+complete in milliseconds.
+
+# Conclusion
+
+This report has presented an in‑depth analysis of KNN experiments across
+three datasets.  I used exploratory plots, t‑tests and linear
+regression models to investigate how the choice of distance metric,
+number of neighbours, training size and implementation affects accuracy
+and computational cost.  Our findings underscore that optimal
+hyperparameters are dataset‑dependent: Manhattan distance is superior
+for the wine data, while higher $k$ values benefit the breast cancer
+data.  Users should therefore validate KNN settings empirically for
+each new problem.  The negligible computational cost makes KNN an
+attractive baseline for small to moderate‑sized datasets.
+
+# References
+
+1. Musser, David R. (1997). “Introspective Sorting and Selection Algorithms.” Software: Practice and Experience 27(8): 983–993. DOI: 10.1002/(SICI)1097-024X(199708)27:8<983::AID-SPE117>3.0.CO;2-#.
+
+2. “k-nearest neighbors algorithm,” Wikipedia, Wikimedia Foundation, 27-Aug-2025. [Online]. Available: https://en.wikipedia.org/wiki/K-nearest_neighbors_algorithm
+. [Accessed: 29-Aug-2025].
+
+3. “numpy.argpartition,” NumPy v2.2 Manual, NumPy Developers, 14-Dec-2024. [Online]. Available: https://numpy.org/doc/2.2/reference/generated/numpy.argpartition.html
+. [Accessed: 29-Aug-2025]
