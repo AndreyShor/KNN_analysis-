@@ -114,19 +114,6 @@ Use the emitted CSVs to regenerate figures or extend the analysis.
 
 ---
 
-## Citation
-
-If you use this code or replicate the study, please cite the accompanying report:
-
-> Sorstkins, A. (2025). *KNN Classifier Analysis*. (August 28, 2025).
-
----
-
-## License
-
-Choose an OSI-approved license (e.g., **MIT** or **BSD-3-Clause**) and place it in `LICENSE`. If this is for academic submission only, include a note about permissible use/distribution.
-
----
 
 ## Contact
 
